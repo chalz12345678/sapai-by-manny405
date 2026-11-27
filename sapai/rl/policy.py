@@ -38,6 +38,13 @@ from sapai.rl.env import (
 TEAM_PRESENT = N_PETS + N_STATUSES
 
 
+def _lobby_layout():
+    ### Imported late: sapai.rl.lobby_env imports sapai.rl.env, not this
+    from sapai.rl import lobby_env as L
+
+    return L
+
+
 class PairHead(nn.Module):
     """Scores every pair (x_i, y_j) from the two tokens"""
 
@@ -74,7 +81,10 @@ class TokenNet(nn.Module):
         """
         super().__init__()
         self.obs_size = obs_size
-        self.sees_opponent = obs_size > BASE_OBS_SIZE
+        L = _lobby_layout()
+        ### A lobby model sees every other player's last team (sapai.rl.lobby_env)
+        self.lobby = obs_size == L.LOBBY_OBS_SIZE
+        self.sees_opponent = obs_size > BASE_OBS_SIZE and not self.lobby
         self.latent_dim_pi = N_ACTIONS
         self.separate_critic = separate_critic
         self.latent_dim_vf = critic_hidden if separate_critic else d_model
@@ -97,6 +107,18 @@ class TokenNet(nn.Module):
             self.opp_proj = nn.Linear(2 * d_model + OPPONENT_GLOBAL, d_model)
             nn.init.zeros_(self.opp_proj.weight)
             nn.init.zeros_(self.opp_proj.bias)
+
+        if self.lobby:
+            ### One token per other player: its last team's pets are embedded
+            ###   (with their position in the team and the owner's numbers:
+            ###   lives, wins, when last met...) and summed up by their mean
+            ###   and their strongest values. Seats have no order, so there is
+            ###   no seat embedding.
+            self.opp_pet_in = nn.Linear(TEAM_TOKEN + L.OPP_GLOBAL, d_model)
+            self.opp_pos = nn.Parameter(th.zeros(MAX_TEAM, d_model))
+            self.opp_seat = nn.Linear(2 * d_model + L.OPP_GLOBAL, d_model)
+            self.lobby_in = nn.Linear(L.LOBBY_GLOBAL, d_model)
+            nn.init.normal_(self.opp_pos, std=0.02)
 
         layer = nn.TransformerEncoderLayer(
             d_model,
@@ -163,23 +185,45 @@ class TokenNet(nn.Module):
         g_in = self.global_in(glob)
         if self.sees_opponent:
             g_in = g_in + self.opponent_summary(obs)
-        tokens = th.cat(
-            [
-                g_in[:, None, :],
-                self.team_in(team) + self.team_pos,
-                self.shop_in(shop) + self.shop_pos,
-            ],
-            dim=1,
-        )
+        parts = [
+            g_in[:, None, :],
+            self.team_in(team) + self.team_pos,
+            self.shop_in(shop) + self.shop_pos,
+        ]
         ### Empty slots are ignored by attention, the global token never is
-        padding = th.cat(
-            [th.zeros_like(team_present[:, :1]), ~team_present, ~shop_present], dim=1
-        )
+        masks = [th.zeros_like(team_present[:, :1]), ~team_present, ~shop_present]
+        if self.lobby:
+            g_in_extra, opp_tokens, opp_padding = self.lobby_tokens(obs)
+            parts[0] = parts[0] + g_in_extra[:, None, :]
+            parts.append(opp_tokens)
+            masks.append(opp_padding)
+        tokens = th.cat(parts, dim=1)
+        padding = th.cat(masks, dim=1)
         h = self.norm(self.encoder(tokens, src_key_padding_mask=padding))
         g = h[:, 0]
         t = h[:, 1 : 1 + MAX_TEAM]
-        s = h[:, 1 + MAX_TEAM :]
+        s = h[:, 1 + MAX_TEAM : 1 + MAX_TEAM + MAX_SHOP]
         return g, t, s, team_present
+
+    def lobby_tokens(self, obs):
+        """Tokens for the other players: (global addition, tokens, padding)"""
+        L = _lobby_layout()
+        b = obs.shape[0]
+        n = L.MAX_OPPONENTS
+        blocks = obs[:, BASE_OBS_SIZE : BASE_OBS_SIZE + n * L.OPP_BLOCK].reshape(
+            b, n, L.OPP_BLOCK
+        )
+        pets = blocks[:, :, : MAX_TEAM * TEAM_TOKEN].reshape(b, n, MAX_TEAM, TEAM_TOKEN)
+        owner = blocks[:, :, MAX_TEAM * TEAM_TOKEN :]
+        pet_in = th.cat([pets, owner[:, :, None, :].expand(-1, -1, MAX_TEAM, -1)], -1)
+        present = (pets[:, :, :, TEAM_PRESENT] > 0.5).float()[..., None]
+        e = th.relu(self.opp_pet_in(pet_in) + self.opp_pos) * present
+        mean = e.sum(2) / present.sum(2).clamp(min=1)
+        strongest = e.max(2).values
+        tokens = self.opp_seat(th.cat([mean, strongest, owner], dim=-1))
+        padding = ~(owner[:, :, 0] > 0.5)
+        g_extra = self.lobby_in(obs[:, -L.LOBBY_GLOBAL :])
+        return g_extra, tokens, padding
 
     def opponent_summary(self, obs):
         b = obs.shape[0]
