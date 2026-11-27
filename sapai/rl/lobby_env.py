@@ -36,10 +36,12 @@ and greedy bots, its "selfplay" phase mostly the agent's own saved versions.
 Search
 ------
 With search=True the agent's team order is chosen at the end of each turn by
-order_search(): rearrangements of the team are tried in simulated battles
-against the other players' last teams, weighted towards the players it has
-gone longest without meeting (round robin makes them the likely next
-opponent), and the best order is kept.
+order_search(). The agent doesn't know which team it will meet, so it builds
+a probability cloud of the next battle (opponent_cloud): each other player's
+chance of being the next opponent (the longer since they met, the likelier),
+times what that player's team could be next turn (its last team, and guesses
+at it after shopping). Rearrangements of the team are played against draws
+from that cloud, and the best order is kept.
 """
 
 import glob
@@ -64,6 +66,7 @@ from sapai.rl.env import (
     encode_pet,
     team_pets,
 )
+from sapai.player import Player
 from sapai.rl.opponents import GreedyBot, RandomBot
 from sapai.teams import Team
 
@@ -293,20 +296,13 @@ def _team(pets_state, order):
     return Team([pets[k] for k in order])
 
 
-def order_search(player, view, targets=2, rounds=2, seed=0):
+def next_opponent_odds(view):
     """
-    Rearrange player's team for the coming battle: try the current order
-    and every swap of two pets (then again from the best, rounds times) in
-    one simulated battle each against the last teams of the `targets`
-    players most likely to be met next (longest since met; never met
-    first), weighted by how likely, with the same random numbers for every
-    order. A different order is kept only if it does better. Returns the
-    order chosen (indexes into the current team, front first).
+    How likely each other player still in is to be the next opponent, as the
+    agent can judge it: players it has gone longest without meeting are more
+    likely (never met: most likely), but it is never certain. Returns
+    [(probability, other)] for the players whose last team is known.
     """
-    pets = team_pets(player)
-    n = len(pets)
-    if n < 2:
-        return list(range(n))
     known = [
         o
         for o in view["others"]
@@ -315,24 +311,96 @@ def order_search(player, view, targets=2, rounds=2, seed=0):
         and any(not slot.empty for slot in o["last_team"])
     ]
     if not known:
-        return list(range(n))
-    known.sort(key=lambda o: -(NEVER if o["since_met"] is None else o["since_met"]))
-    known = known[:targets]
-    weights = np.array([2.0**-k for k in range(len(known))])
-    weights /= weights.sum()
-    state = player.team.state
-    enemies = [o["last_team"] for o in known]
+        return []
+    met = [o["since_met"] for o in known if o["since_met"] is not None]
+    longest = max(met, default=0)
+    weights = np.array(
+        [
+            float(o["since_met"] if o["since_met"] is not None else longest + 2)
+            for o in known
+        ]
+    )
+    weights = weights**2
+    return list(zip(weights / weights.sum(), known))
 
+
+def possible_teams(other, turn, rng, shopped=2):
+    """
+    What another player's team could be next turn: its last team as it was,
+    and `shopped` guesses at it after a shop turn (a greedy bot shopping for
+    it with a fresh shop and 10 gold)
+    """
+    from sapai.shop import Shop
+
+    out = [other["last_team"]]
+    state = other["last_team"].state
+    for _ in range(shopped):
+        p = Player(shop=Shop(turn=turn), team=Team.from_state(state), turn=turn)
+        for slot in p.team:
+            if not slot.empty:
+                slot._pet.shop = p.shop
+                slot._pet.player = p
+        try:
+            GreedyBot(rng).shop(p)
+            p.team.move_forward()
+            out.append(Team.from_state(p.team.state))
+        except Exception:
+            pass
+    return out
+
+
+def opponent_cloud(view, rng, opponents=3, shopped=2):
+    """
+    The probability cloud of the next battle: [(probability, team)] over the
+    `opponents` most likely next opponents and what each of their teams could
+    be next turn (possible_teams), each guess equally likely
+    """
+    odds = sorted(next_opponent_odds(view), key=lambda x: -x[0])[:opponents]
+    total = sum(p for p, _ in odds)
+    cloud = []
+    for p, other in odds:
+        teams = possible_teams(other, view["turn"], rng, shopped)
+        cloud += [(p / total / len(teams), t) for t in teams]
+    return cloud
+
+
+def order_search(player, view, draws=4, rounds=2, seed=0, cloud=None):
+    """
+    Rearrange player's team for the coming battle. The next opponent is not
+    known, so the order is scored against the probability cloud of what the
+    next battle could be (opponent_cloud): `draws` teams are drawn from it by
+    their probability, and every order is played against the same draws with
+    the same random numbers. The current order and every swap of two pets
+    are tried, then again from the best (rounds times); a different order is
+    kept only if it scores better. Returns the order chosen (indexes into the
+    current team, front first).
+    """
+    pets = team_pets(player)
+    n = len(pets)
+    if n < 2:
+        return list(range(n))
     saved = np.random.get_state()
     try:
+        rng = random.Random(seed)
+        np.random.seed(seed)
+        if cloud is None:
+            cloud = opponent_cloud(view, rng)
+        if not cloud:
+            return list(range(n))
+        probs = np.array([p for p, _ in cloud])
+        picks = np.random.default_rng(seed).choice(
+            len(cloud), size=draws, p=probs / probs.sum()
+        )
+        enemies = [cloud[k][1] for k in picks]
+        state = player.team.state
 
         def score(order):
             total = 0.0
-            for k, (w, enemy) in enumerate(zip(weights, enemies)):
-                np.random.seed(seed + k)
+            for k, enemy in enumerate(enemies):
+                np.random.seed(seed + 1 + k)
                 result = Battle(_team(state, order), enemy).battle()
-                total += w * {0: 1.0, 1: -1.0, 2: 0.0}[result]
-            return total
+                total += {0: 1.0, 1: -1.0, 2: 0.0}[result]
+            return total / len(enemies)
 
         best = list(range(n))
         best_score = score(best)

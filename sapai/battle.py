@@ -221,96 +221,39 @@ class Battle:
         attack. If there is a tie, then health values are compared. If there is
         a tie then a random animal is chosen first.
 
+        Plain Python (it runs after every event of every battle); it makes the
+        same random choices, in the same order, as the numpy version it
+        replaced, so battles play out exactly as before.
+
         """
-        ### Build all data types to determine effect order
         attack = [x.attack for x in t0] + [x.attack for x in t1]
         health = [x.health for x in t0] + [x.health for x in t1]
         teams = [0 for _ in t0] + [1 for _ in t1]
         idx = [x for x in range(5)] + [x for x in range(5)]
-
-        for iter_idx, value in enumerate(attack):
+        for k, value in enumerate(attack):
             if value == "none":
-                attack[iter_idx] = 0
-                health[iter_idx] = 0
+                attack[k] = 0
+                health[k] = 0
 
-        ### Basic sorting by max attack
-        # sort_idx = np.argsort(attack)[::-1]
-        # attack = np.array([attack[x] for x in sort_idx])
-        # health = np.array([health[x] for x in sort_idx])
-        # teams = np.array([teams[x] for x in sort_idx])
-        # idx = np.array([idx[x] for x in sort_idx])
-        sort_idx = np.arange(0, len(attack))
-        attack = np.array(attack)
-        health = np.array(health)
-        teams = np.array(teams)
-        idx = np.array(idx)
-
-        ### Find attack collisions
-        uniquea = np.unique(attack)[::-1]
-        start_idx = 0
-        for uattack in uniquea:
-            ### Get collision idx
-            temp_idx = np.where(attack == uattack)[0]
-            temp_attack = attack[temp_idx]
-
-            ### Initialize final idx for sorting
-            temp_sort_idx = np.arange(0, len(temp_idx))
-
-            if len(temp_idx) < 2:
-                end_idx = start_idx + len(temp_idx)
-                sort_idx[start_idx:end_idx] = temp_idx
-                start_idx = end_idx
+        order = []
+        for uattack in sorted(set(attack), reverse=True):
+            group = [k for k, a in enumerate(attack) if a == uattack]
+            if len(group) < 2:
+                order += group
                 continue
+            ### Ties on attack: more health first, then at random
+            stats = [attack[k] + health[k] for k in group]
+            for ustats in sorted(set(stats), reverse=True):
+                same = np.array([k for k, v in enumerate(stats) if v == ustats])
+                picked = np.random.choice(same, size=(len(same),), replace=False)
+                order += [group[k] for k in picked]
 
-            ### Correct attack collisions by adding in health
-            temp_health = health[temp_idx]
-            temp_stats = temp_attack + temp_health
-            temp_start_idx = 0
-            for ustats in np.unique(temp_stats)[::-1]:
-                temp_sidx = np.where(temp_stats == ustats)[0]
-                temp_sidx = np.random.choice(
-                    temp_sidx, size=(len(temp_sidx),), replace=False
-                )
-                temp_end_idx = temp_start_idx + len(temp_sidx)
-                temp_sort_idx[temp_start_idx:temp_end_idx] = temp_sidx
-                temp_start_idx = temp_end_idx
-
-            ### Double check algorithm
-            sorted_attack = [temp_attack[x] for x in temp_sort_idx]
-            sorted_health = [temp_health[x] for x in temp_sort_idx]
-            for iter_idx, tempa in enumerate(sorted_attack[1:-1]):
-                iter_idx += 1
-                if tempa < sorted_attack[iter_idx]:
-                    raise Exception("That's impossible. Sorting issue.")
-            for iter_idx, temph in enumerate(sorted_health[1:-1]):
-                iter_idx += 1
-                if temph < sorted_health[iter_idx]:
-                    raise Exception("That's impossible. Sorting issue.")
-
-            ### Dereference temp_sort_idx and store in sort_idx. Ties are in a
-            ###   random order instead of always team 0 first.
-            end_idx = start_idx + len(temp_idx)
-            sort_idx[start_idx:end_idx] = temp_idx[temp_sort_idx]
-            start_idx = end_idx
-
-        ### Finish sorting by max attack
-        attack = np.array([attack[x] for x in sort_idx])
-        teams = np.array([teams[x] for x in sort_idx])
-        idx = np.array([idx[x] for x in sort_idx])
-
-        ### Double check sorting algorithm
-        for iter_idx, tempa in enumerate(attack[1:-1]):
-            iter_idx += 2
-            if tempa < attack[iter_idx]:
-                raise Exception("That's impossible. Sorting issue.")
-
-        ### Build final queue
         pet_priority = []
-        for t, i in zip(teams, idx):
+        for k in order:
+            t, i = teams[k], idx[k]
             if [t0, t1][t][i].empty:
                 continue
             pet_priority.append((t, i))
-
         return pet_priority
 
 
