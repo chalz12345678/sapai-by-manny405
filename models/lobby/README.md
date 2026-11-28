@@ -1,0 +1,20 @@
+# Lobby models
+
+Trained from scratch by `sapai.rl.lobby_train` in lobbies of 2 to 8
+players (1 to 7 opponents, round robin, 6 lives each), seeing every
+other player's last team. First against random and greedy bots until
+they place well enough (graduated), then in self-play against their own
+earlier versions with a few greedy and random players mixed in. Each
+generation is a model that placed at least 0.70 (1 is first, 0 last) in
+lobbies made only of the generation before, in two tests running.
+
+`NAME.zip` is the newest milestone of each model (older ones are in
+git history); load with `MaskablePPO.load`. `lobby_token_search` uses the
+end of turn team order search (`sapai.rl.lobby_env.order_search`) when
+it plays.
+
+| Model | Milestone | Steps | Hours | vs greedy lobbies | vs previous generation | When |
+|---|---|---|---|---|---|---|
+| lobby_token | graduated | 7,600,000 | 2.5 | 0.90 (73% won) | - | 2026-11-28 17:23 UTC |
+
+Place score: the agent's place from 0 (last) to 1 (first), averaged over test games with 1 to 7 opponents.
