@@ -393,8 +393,13 @@ def main(argv=None):
     latest = os.path.join(args.out, "latest_model.zip")
     if args.resume and os.path.exists(latest):
         model = MaskablePPO.load(latest, env=vec_env, device="cpu")
+        ### --learning-rate applies to a resumed run too (it is saved with the
+        ###   model otherwise)
+        model.learning_rate = args.learning_rate
+        model._setup_lr_schedule()
         print(
-            f"Resuming from {latest} at {model.num_timesteps} steps, phase {state['phase']}",
+            f"Resuming from {latest} at {model.num_timesteps} steps, phase {state['phase']},"
+            + f" learning rate {args.learning_rate:g}",
             flush=True,
         )
     else:
