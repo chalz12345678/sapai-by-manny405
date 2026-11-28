@@ -344,6 +344,13 @@ def main(argv=None):
         help="share of greedy (not random) bots in the bots phase",
     )
     p.add_argument("--greedy-mix", type=float, default=0.10)
+    p.add_argument(
+        "--recent-weight",
+        type=float,
+        default=2.0,
+        help="self-play: the k-th oldest pool model is picked with weight"
+        + " k ** this (0: all equally)",
+    )
     p.add_argument("--random-mix", type=float, default=0.05)
     p.add_argument("--graduate-score", type=float, default=0.80)
     p.add_argument("--graduate-wins", type=float, default=0.50)
@@ -373,6 +380,7 @@ def main(argv=None):
         "greedy_share": args.greedy_share,
         "greedy_mix": args.greedy_mix,
         "random_mix": args.random_mix,
+        "recent_weight": args.recent_weight,
     }
     fns = [
         make_env(pool_dir, state["phase"], args.search, args.seed * 1000 + i, mix)
