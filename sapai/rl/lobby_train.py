@@ -107,6 +107,9 @@ def play_lobbies(model, games, kind, search=False, reference=None, seed=0):
 
 def make_env(pool_dir, phase, search, seed, mix):
     def init():
+        ### One thread per game process: in self-play every process runs the
+        ###   opponents' models, and torch would otherwise use every core
+        th.set_num_threads(1)
         sampler = SeatSampler(pool_dir, phase=phase, **mix)
         env = LobbyEnv(sampler, search=search)
         env.reset(seed=seed)
