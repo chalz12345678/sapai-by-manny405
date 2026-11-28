@@ -33,6 +33,27 @@ def read_milestones(run):
         return [json.loads(line) for line in f if line.strip()]
 
 
+def total_minutes(run):
+    """
+    Training minutes up to each logged step, counted across restarts (each
+    resumed run starts its clock at 0): {steps: total minutes}
+    """
+    import csv
+
+    path = os.path.join(run, "progress.csv")
+    out, offset, last = {}, 0.0, 0.0
+    if not os.path.exists(path):
+        return out
+    with open(path) as f:
+        for row in csv.DictReader(f):
+            minutes = float(row["minutes"])
+            if minutes < last:
+                offset += last
+            last = minutes
+            out[int(row["timesteps"])] = offset + minutes
+    return out
+
+
 def readme(runs):
     lines = [
         "# Lobby models",
@@ -54,12 +75,14 @@ def readme(runs):
         "|---|---|---|---|---|---|---|",
     ]
     for run, name in runs:
+        clock = total_minutes(run)
         for m in read_milestones(run):
+            minutes = clock.get(m["steps"], m["minutes"])
             g = m["metrics"].get("greedy", {})
             r = m["metrics"].get("reference", {})
             vs_ref = f"{r['score']:.2f} ({r['won']:.0%} won)" if r else "-"
             lines.append(
-                f"| {name} | {m['kind']} | {m['steps']:,} | {m['minutes'] / 60:.1f} |"
+                f"| {name} | {m['kind']} | {m['steps']:,} | {minutes / 60:.1f} |"
                 + f" {g.get('score', 0):.2f} ({g.get('won', 0):.0%} won) | {vs_ref} | {m['time']} |"
             )
     lines.append("")
