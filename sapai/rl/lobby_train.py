@@ -334,6 +334,12 @@ def main(argv=None):
     p.add_argument("--eval-games", type=int, default=140)
     p.add_argument("--pool-every", type=int, default=200_000)
     p.add_argument("--pool-size", type=int, default=20)
+    p.add_argument(
+        "--greedy-share",
+        type=float,
+        default=0.6,
+        help="share of greedy (not random) bots in the bots phase",
+    )
     p.add_argument("--greedy-mix", type=float, default=0.10)
     p.add_argument("--random-mix", type=float, default=0.05)
     p.add_argument("--graduate-score", type=float, default=0.80)
@@ -360,7 +366,11 @@ def main(argv=None):
         json.dump(vars(args), f, indent=2)
 
     pool_dir = os.path.join(args.out, "pool")
-    mix = {"greedy_mix": args.greedy_mix, "random_mix": args.random_mix}
+    mix = {
+        "greedy_share": args.greedy_share,
+        "greedy_mix": args.greedy_mix,
+        "random_mix": args.random_mix,
+    }
     fns = [
         make_env(pool_dir, state["phase"], args.search, args.seed * 1000 + i, mix)
         for i in range(args.n_envs)
