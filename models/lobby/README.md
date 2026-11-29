@@ -16,5 +16,6 @@ it plays.
 | Model | Milestone | Steps | Hours | vs greedy lobbies | vs previous generation | When |
 |---|---|---|---|---|---|---|
 | lobby_token | graduated | 7,600,000 | 18.9 | 0.90 (73% won) | - | 2026-11-28 17:23 UTC |
+| lobby_token_search | graduated | 3,600,000 | 26.5 | 0.82 (60% won) | - | 2026-11-29 02:42 UTC |
 
 Place score: the agent's place from 0 (last) to 1 (first), averaged over test games with 1 to 7 opponents.
