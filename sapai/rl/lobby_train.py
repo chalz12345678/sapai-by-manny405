@@ -361,6 +361,13 @@ def main(argv=None):
     p.add_argument("--batch-size", type=int, default=256)
     p.add_argument("--learning-rate", type=float, default=2e-4)
     p.add_argument("--ent-coef", type=float, default=0.01)
+    p.add_argument(
+        "--target-kl",
+        type=float,
+        default=0.015,
+        help="stop each update early once the policy moves this far (the"
+        + " setting the stable 1v1 runs used; 0: no limit)",
+    )
     p.add_argument("--gamma", type=float, default=0.995)
     p.add_argument("--seed", type=int, default=0)
     args = p.parse_args(argv)
@@ -397,6 +404,7 @@ def main(argv=None):
         gae_lambda=0.95,
         ent_coef=args.ent_coef,
         clip_range=0.2,
+        target_kl=args.target_kl or None,
         seed=args.seed,
         device="cpu",
         verbose=0,
@@ -408,6 +416,7 @@ def main(argv=None):
         ###   model otherwise)
         model.learning_rate = args.learning_rate
         model._setup_lr_schedule()
+        model.target_kl = args.target_kl or None
         print(
             f"Resuming from {latest} at {model.num_timesteps} steps, phase {state['phase']},"
             + f" learning rate {args.learning_rate:g}",
