@@ -18,5 +18,6 @@ it plays.
 | lobby_token | graduated | 7,600,000 | 18.9 | 0.90 (73% won) | - | 2026-11-28 17:23 UTC |
 | lobby_token | generation1 | 11,200,000 | 41.5 | 0.92 (81% won) | 0.73 (52% won) | 2026-11-29 19:36 UTC |
 | lobby_token_search | graduated | 3,600,000 | 26.5 | 0.82 (60% won) | - | 2026-11-29 02:42 UTC |
+| lobby_token_search | generation1 | 4,800,000 | 37.5 | 0.95 (86% won) | 0.87 (77% won) | 2026-11-30 01:32 UTC |
 
 Place score: the agent's place from 0 (last) to 1 (first), averaged over test games with 1 to 7 opponents.
