@@ -19,6 +19,7 @@ it plays.
 | lobby_token | generation1 | 11,200,000 | 41.5 | 0.92 (81% won) | 0.73 (52% won) | 2026-11-29 19:36 UTC |
 | lobby_token | generation2 | 15,000,000 | 62.4 | 0.96 (89% won) | 0.78 (60% won) | 2026-11-30 16:27 UTC |
 | lobby_token | generation3 | 20,200,000 | 87.6 | 0.94 (94% won) | 0.73 (61% won) | 2026-12-01 18:31 UTC |
+| lobby_token | generation4 | 36,000,000 | 156.8 | 0.97 (96% won) | 0.75 (59% won) | 2026-12-04 17:21 UTC |
 | lobby_token_search | graduated | 3,600,000 | 26.5 | 0.82 (60% won) | - | 2026-11-29 02:42 UTC |
 | lobby_token_search | generation1 | 4,800,000 | 37.5 | 0.95 (86% won) | 0.87 (77% won) | 2026-11-30 01:32 UTC |
 | lobby_token_search | generation2 | 5,600,000 | 53.3 | 0.96 (90% won) | 0.76 (51% won) | 2026-11-30 17:23 UTC |
