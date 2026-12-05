@@ -24,5 +24,6 @@ it plays.
 | lobby_token_search | generation1 | 4,800,000 | 37.5 | 0.95 (86% won) | 0.87 (77% won) | 2026-11-30 01:32 UTC |
 | lobby_token_search | generation2 | 5,600,000 | 53.3 | 0.96 (90% won) | 0.76 (51% won) | 2026-11-30 17:23 UTC |
 | lobby_token_search | generation3 | 8,600,000 | 101.1 | 0.99 (96% won) | 0.74 (49% won) | 2026-12-02 22:34 UTC |
+| lobby_token_search | generation4 | 13,400,000 | 169.4 | 0.99 (98% won) | 0.70 (51% won) | 2026-12-05 23:33 UTC |
 
 Place score: the agent's place from 0 (last) to 1 (first), averaged over test games with 1 to 7 opponents.
