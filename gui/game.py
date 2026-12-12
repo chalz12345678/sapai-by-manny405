@@ -55,6 +55,8 @@ from sapai.cli import Opponent as GreedyShopper, log_line, pet_parts  # noqa: E4
 from sapai.data import RULES, data  # noqa: E402
 from sapai.player import Player  # noqa: E402
 from sapai.rl import env as E  # noqa: E402
+from sapai.rl import lobby_env as L  # noqa: E402
+from sapai.teams import Team  # noqa: E402
 from sapai.rl.opponents import RandomBot  # noqa: E402, F401
 from gui import audit  # noqa: E402
 
@@ -335,9 +337,47 @@ class Seat:
         self.log = []
         self.recorder = None  # set by Match: recorder(seat, title, before, after, ...)
         self.thoughts = []  # trained models: what they weighed at each decision
+        self.opponent = None  # the other Seat, set by Match
+        self.battle_team = None  # team state as this seat entered its last battle
 
     def obs(self):
         return E.encode(self.player, self.actions, self.last_result, 25, self.wins)
+
+    def lobby_view(self):
+        """What this seat knows, laid out like sapai.lobby.Lobby.view: a match
+        is a lobby of two players, so the lobby models play it as one."""
+        o = self.opponent
+        met = o is not None and o.battle_team is not None
+        others = []
+        if o is not None:
+            others.append(
+                {
+                    "seat": 1,
+                    "last_team": Team.from_state(o.battle_team) if met else None,
+                    "lives": int(o.player.lives),
+                    "wins": int(o.wins),
+                    "alive": o.player.lives > 0,
+                    "since_met": 1 if met else None,
+                    "met_last_turn": met,
+                }
+            )
+        return {
+            "player": self.player,
+            "turn": int(self.player.turn),
+            "lives": int(self.player.lives),
+            "wins": int(self.wins),
+            "last_result": self.last_result,
+            "alive": self.player.lives > 0,
+            "players": 2,
+            "alive_players": 1 + int(bool(others) and others[0]["alive"]),
+            "others": others,
+        }
+
+    def lobby_obs(self):
+        """The observation of the lobby models (sapai.rl.lobby_env)"""
+        view = self.lobby_view()
+        others = L.encode_others(view)
+        return L.encode_lobby(view, others, self.actions, L.MAX_TURNS)
 
     def mask(self):
         return E.action_mask(self.player)
@@ -471,7 +511,8 @@ MAX_THOUGHT_TURNS = 12
 def think(policy, seat, obs=None, mask=None):
     """What the policy makes of the seat's position: the move it picks, its
     probability for each legal move, and the critic's value estimate."""
-    obs = seat.obs() if obs is None else obs
+    if obs is None:
+        obs = seat.lobby_obs() if getattr(policy, "lobby", False) else seat.obs()
     mask = seat.mask() if mask is None else mask
     a, z = policy.predict(obs, mask)
     legal = np.flatnonzero(mask)
@@ -502,7 +543,10 @@ def think(policy, seat, obs=None, mask=None):
     }
 
 
-def model_shop(policy):
+def model_shop(policy, search=False):
+    """search: after shopping, choose the team order with the lobby search
+    (sapai.rl.lobby_env.order_search), as lobby_token_search plays"""
+
     def shop(seat, rng):
         turn = int(seat.player.turn)
         for step in range(MAX_ACTIONS):
@@ -516,10 +560,34 @@ def model_shop(policy):
                 seat.act(a)
             except Exception:
                 seat.actions += 1
+        if search:
+            _search_order(seat)
         oldest = turn - MAX_THOUGHT_TURNS
         seat.thoughts[:] = [x for x in seat.thoughts if x["turn"] > oldest]
 
     return shop
+
+
+def _search_order(seat):
+    """Rearrange the seat's team for the coming battle by playing every swap
+    of two pets against the probability cloud of the opponent's next team"""
+    p = seat.player
+    p.team.move_forward()
+    view = seat.lobby_view()
+    try:
+        order = L.order_search(p, view, seed=int(p.turn))
+    except Exception as e:
+        seat.log.append(f"search error: {e}")
+        return
+    if order == list(range(len(order))):
+        return
+    before = audit.snapshot(p)
+    names = [_short(pet.name).replace("-", " ") for pet in E.team_pets(p)]
+    L.apply_order(p, order)
+    text = "search reordered team: " + ", ".join(names[k] for k in order)
+    seat.log.append(text)
+    if seat.recorder:
+        seat.recorder(seat, text, before, audit.snapshot(p), "reorder", (), [])
 
 
 register_agent(
@@ -543,9 +611,17 @@ LAYOUT = {
     "N_SHOP_KINDS": len(E.SHOP_KINDS),
     "PAIR_A": [a for a, b in E.PAIRS],
     "PAIR_B": [b for a, b in E.PAIRS],
+    "BASE_OBS_SIZE": E.BASE_OBS_SIZE,
+    "MAX_OPPONENTS": L.MAX_OPPONENTS,
+    "OPP_BLOCK": L.OPP_BLOCK,
+    "OPP_GLOBAL": L.OPP_GLOBAL,
+    "LOBBY_GLOBAL": L.LOBBY_GLOBAL,
 }
 
 MODEL_INFO = {
+    ### The lobby models (models/lobby): newest generation of each
+    "lobby_token": ("Lobby model, gen 5", None),
+    "lobby_token_search": ("Lobby model + search, gen 5", None),
     "token_22.5M": ("Token net 22.5M", 1475),
     "token_16.8M": ("Token net 16.8M", 1470),
     "token_13.5M": ("Token net 13.5M", 1459),
@@ -564,18 +640,32 @@ def load_model(name, path):
     with np.load(path) as f:
         policy = NumpyPolicy(dict(f), layout=LAYOUT)
     label, rating = MODEL_INFO.get(name, (name, None))
-    kind = (
-        "transformer over team and shop tokens"
-        if policy.kind == "token"
-        else "256x256 MLP"
-    )
-    steps = name.split("_")[-1]
-    desc = f"MaskablePPO, {kind}, {steps} training steps" + (
-        f". Rated {rating}." if rating else "."
-    )
-    register_agent(name, label, desc, "model", model_shop(policy))
+    search = name.endswith("_search")
+    if policy.lobby:
+        desc = (
+            "MaskablePPO transformer trained in lobbies of 2 to 8 players, "
+            "first against bots, then against its own earlier generations. "
+            "It sees your last team, lives and wins."
+        )
+        if search:
+            desc += (
+                " Before each battle it searches for the best team order "
+                "against guesses at your next team."
+            )
+    else:
+        kind = (
+            "transformer over team and shop tokens"
+            if policy.kind == "token"
+            else "256x256 MLP"
+        )
+        steps = name.split("_")[-1]
+        desc = f"MaskablePPO, {kind}, {steps} training steps" + (
+            f". Rated {rating}." if rating else "."
+        )
+    register_agent(name, label, desc, "model", model_shop(policy, search=search))
     AGENTS[name]["policy"] = policy
     AGENTS[name]["rating"] = rating
+    AGENTS[name]["lobby"] = policy.lobby
     return name
 
 
@@ -769,6 +859,7 @@ class Match:
         if seed is not None:
             np.random.seed(seed)
         self.seats = [Seat(seat0), Seat(seat1)]
+        self.seats[0].opponent, self.seats[1].opponent = self.seats[1], self.seats[0]
         self.events = []
         self.chat = []
         for s in self.seats:
@@ -936,6 +1027,8 @@ class Match:
             finally:
                 effects.append(audit.stop_capture())
             s.player.team.move_forward()
+        for s in self.seats:
+            s.battle_team = s.player.team.state
         self._record_phase("end", "end of turn effects", before, "end_turn", effects)
         try:
             frames, w = replay_battle(
@@ -1056,6 +1149,7 @@ class Match:
                     "actions": x.actions,
                     "log": x.log,
                     "thoughts": x.thoughts,
+                    "battle_team": x.battle_team,
                 }
                 for x in self.seats
             ],
@@ -1081,8 +1175,10 @@ class Match:
             seat.wins, seat.last_result = sd["wins"], sd["last_result"]
             seat.actions, seat.log = sd["actions"], list(sd["log"])
             seat.thoughts = list(sd.get("thoughts", []))
+            seat.battle_team = sd.get("battle_team")
             seat.recorder = m._record_action
             m.seats.append(seat)
+        m.seats[0].opponent, m.seats[1].opponent = m.seats[1], m.seats[0]
         m.events, m.history = list(d["events"]), list(d["history"])
         m.chat = list(d.get("chat", []))
         m.rounds = []  # kept in the replay file, loaded back by the server

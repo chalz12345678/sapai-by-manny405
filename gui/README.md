@@ -22,6 +22,30 @@ sb3-contrib are not required to play.
 Agents: every model in `gui/models/` (the token transformer and MLP checkpoints
 with their benchmark ratings), the greedy bot and a random bot.
 
+### Lobby models
+
+The newest generation of each lobby model (`models/lobby/`, trained by
+`sapai.rl.lobby_train` in lobbies of 2 to 8 players) is in the list too, first
+and picked by default:
+
+- **Lobby model, gen 5** (`lobby_token`, 64.6M steps)
+- **Lobby model + search, gen 5** (`lobby_token_search`, 16.4M steps): after
+  shopping it rearranges its team with the lobby search, playing every swap of
+  two pets against guesses at your next team.
+
+A match is played as a lobby of two: the models see your team as it entered
+the last battle, your lives and your wins, as they would see one other player
+in a lobby. They were trained to outlast the other players, not to race to
+10 wins.
+
+In 100 game series in this 1v1 format, `lobby_token` won 100% of games
+against greedy and 45 to 55 against `token_22.5M` (trained for 1v1), and
+`lobby_token_search` won 95% against greedy but only 8 to 92 against
+`token_22.5M`.
+
+After new lobby milestones, refresh the exports with
+`python -m gui.export_models`.
+
 ## Sound
 
 Sound effects for buying, selling, rolling, freezing, feeding, stacking,

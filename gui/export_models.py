@@ -1,5 +1,6 @@
 """
-Export the actor weights of models/*.zip to gui/models/*.npz for the GUI.
+Export the actor weights of models/*.zip and models/lobby/*.zip to
+gui/models/*.npz for the GUI.
 
 Reads the SB3 checkpoint directly (policy.pth is a zip holding a pickle and raw
 tensor storages), so torch is not needed. The actor picks moves; the critic (value head) estimates how well the game is going.
@@ -71,7 +72,10 @@ def keep(key):
 def main():
     out_dir = os.path.join(ROOT, "gui", "models")
     os.makedirs(out_dir, exist_ok=True)
-    for path in sorted(glob.glob(os.path.join(ROOT, "models", "*.zip"))):
+    paths = sorted(glob.glob(os.path.join(ROOT, "models", "*.zip")))
+    ### The lobby models (sapai.rl.lobby_train), newest milestone of each
+    paths += sorted(glob.glob(os.path.join(ROOT, "models", "lobby", "*.zip")))
+    for path in paths:
         sd = load_state_dict(zipfile.ZipFile(path).read("policy.pth"))
         arrays = {k: np.asarray(v, dtype=np.float32) for k, v in sd.items() if keep(k)}
         out = os.path.join(out_dir, os.path.basename(path).replace(".zip", ".npz"))

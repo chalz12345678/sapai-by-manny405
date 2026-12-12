@@ -39,7 +39,15 @@ def meta():
     E = game.E
     agents = game.agent_list()
     order = {"model": 0, "bot": 1, "custom": 2}
-    agents.sort(key=lambda a: (order.get(a["group"], 3), -(a.get("rating") or 0)))
+    ### The lobby models (newest generations) come first and are picked by
+    ###   default
+    agents.sort(
+        key=lambda a: (
+            order.get(a["group"], 3),
+            not a.get("lobby"),
+            -(a.get("rating") or 0),
+        )
+    )
     return {
         "agents": agents,
         "actionStart": E.ACTION_START,

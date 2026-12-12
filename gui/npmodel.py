@@ -31,6 +31,8 @@ class NumpyPolicy:
         self.kind = "token" if P + "team_in.weight" in self.w else "mlp"
         self.n_heads = n_heads
         self.layout = layout  # dict of env constants, needed for token nets
+        ### Lobby models (sapai.rl.lobby_env) also see every other player
+        self.lobby = P + "opp_seat.weight" in self.w
         if self.kind == "token":
             self.n_layers = len(
                 {k.split(".")[3] for k in self.w if ".encoder.layers." in k}
@@ -73,6 +75,28 @@ class NumpyPolicy:
         hh = np.maximum(hx[:, None, :] + hy[None, :, :], 0)
         return self.L(name + ".out", hh)[..., 0]
 
+    def _lobby_tokens(self, obs):
+        """One token per other player in a lobby model (TokenNet.lobby_tokens):
+        returns (addition to the global token, tokens, padding)"""
+        c = self.layout
+        MT, TT, TP = c["MAX_TEAM"], c["TEAM_TOKEN"], c["TEAM_PRESENT"]
+        n, block, og = c["MAX_OPPONENTS"], c["OPP_BLOCK"], c["OPP_GLOBAL"]
+        start = c["BASE_OBS_SIZE"]
+        blocks = obs[start : start + n * block].reshape(n, block)
+        pets = blocks[:, : MT * TT].reshape(n, MT, TT)
+        owner = blocks[:, MT * TT :]
+        pet_in = np.concatenate(
+            [pets, np.broadcast_to(owner[:, None, :], (n, MT, og))], -1
+        )
+        present = (pets[:, :, TP] > 0.5).astype(np.float32)[..., None]
+        e = np.maximum(self.L("opp_pet_in", pet_in) + self.g("opp_pos"), 0) * present
+        mean = e.sum(1) / np.maximum(present.sum(1), 1)
+        strongest = e.max(1)
+        tokens = self.L("opp_seat", np.concatenate([mean, strongest, owner], -1))
+        padding = ~(owner[:, 0] > 0.5)
+        g_extra = self.L("lobby_in", obs[-c["LOBBY_GLOBAL"] :])
+        return g_extra, tokens, padding
+
     def _token_logits(self, obs):
         c = self.layout
         MT, MS, TT, ST, GT = (
@@ -84,7 +108,8 @@ class NumpyPolicy:
         )
         team = obs[: MT * TT].reshape(MT, TT)
         shop = obs[MT * TT : MT * TT + MS * ST].reshape(MS, ST)
-        glob = obs[-GT:]
+        base = c.get("BASE_OBS_SIZE", len(obs))
+        glob = obs[base - GT : base]
         team_present = team[:, c["TEAM_PRESENT"]] > 0.5
         shop_present = shop[:, : c["N_SHOP_KINDS"]].sum(-1) > 0.5
         x = np.concatenate(
@@ -95,6 +120,11 @@ class NumpyPolicy:
             ]
         )
         pad = np.concatenate([[False], ~team_present, ~shop_present])
+        if self.lobby:
+            g_extra, opp, opp_pad = self._lobby_tokens(obs)
+            x[0] = x[0] + g_extra
+            x = np.concatenate([x, opp])
+            pad = np.concatenate([pad, opp_pad])
         for i in range(self.n_layers):
             pre = f"encoder.layers.{i}."
             x = x + self._attn(
@@ -103,7 +133,7 @@ class NumpyPolicy:
             hdn = _ln(x, self.g(pre + "norm2.weight"), self.g(pre + "norm2.bias"))
             x = x + self.L(pre + "linear2", np.maximum(self.L(pre + "linear1", hdn), 0))
         x = _ln(x, self.g("norm.weight"), self.g("norm.bias"))
-        g, t, s = x[0], x[1 : 1 + MT], x[1 + MT :]
+        g, t, s = x[0], x[1 : 1 + MT], x[1 + MT : 1 + MT + MS]
         pa, pb = np.array(c["PAIR_A"]), np.array(c["PAIR_B"])
         return np.concatenate(
             [
